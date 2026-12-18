@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+  <title>Траты — учёт расходов и бюджет</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230D7A5F'/%3E%3Cpath d='M7 22l6-6 4 4 8-10M21 10h4v4' fill='none' stroke='%23FFFFFF' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=2" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar" aria-label="Навигация">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 17l5-5 4 4 7-8" />
+            <path d="M16 8h4v4" />
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <span class="brand-name">Траты</span>
+          <span class="brand-sub">Учёт без лишнего</span>
+        </div>
+      </div>
+
+      <button type="button" class="btn-primary sidebar-add" id="sidebarAddBtn">
+        <span class="icon" data-icon="plus"></span>
+        <span>Добавить</span>
+      </button>
+
+      <nav class="side-nav" id="sideNav">
+        <button type="button" class="nav-item active" data-tab="overview">
+          <span class="icon" data-icon="layout-dashboard"></span>
+          <span>Обзор</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="transactions">
+          <span class="icon" data-icon="list"></span>
+          <span>Операции</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="advice">
+          <span class="icon" data-icon="compass"></span>
+          <span>Советы</span>
+          <span class="nav-badge" id="sideAdviceBadge" hidden></span>
+        </button>
+        <button type="button" class="nav-item" data-tab="budget">
+          <span class="icon" data-icon="sliders"></span>
+          <span>Бюджет</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" id="sidebarStatus">
+          <span class="status-dot"></span>
+          <span>Локально · 0 ₽</span>
+        </div>
+        <div class="sidebar-tools">
+          <button type="button" class="icon-btn" id="sidebarPrivacyBtn" title="Скрыть суммы" aria-label="Скрыть суммы">
+            <span class="icon" data-icon="eye"></span>
+          </button>
+          <button type="button" class="icon-btn" id="sidebarThemeBtn" title="Переключить тему" aria-label="Переключить тему">
+            <span class="icon" data-icon="moon"></span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <!-- Demo Notice -->
+      <div class="demo-banner" id="demoBanner" hidden>
+        <div class="demo-banner-text">
+          <strong>Демо-данные.</strong>
+          <span>Личный учёт включается при открытии через Telegram-бот.</span>
+        </div>
+        <button type="button" class="demo-reset-link" id="demoBannerResetBtn">Сбросить</button>
+      </div>
+
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="page-title" id="pageTitle">Обзор</h1>
+          <div class="month-switcher" aria-label="Выбор месяца">
+            <button type="button" class="month-btn" id="monthPrevBtn" aria-label="Предыдущий месяц">
+              <span class="icon" data-icon="chevron-left"></span>
+            </button>
+            <span class="month-label" id="monthLabel">Декабрь 2026</span>
+            <button type="button" class="month-btn" id="monthNextBtn" aria-label="Следующий месяц">
+              <span class="icon" data-icon="chevron-right"></span>
+            </button>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="icon-btn mobile-only" id="privacyBtn" title="Скрыть суммы" aria-label="Скрыть суммы">
+            <span class="icon" data-icon="eye"></span>
+          </button>
+          <button type="button" class="icon-btn mobile-only" id="themeBtn" title="Переключить тему" aria-label="Переключить тему">
+            <span class="icon" data-icon="moon"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Views Container -->
+      <section class="view active" id="view-overview" aria-label="Обзор"></section>
+      <section class="view" id="view-transactions" aria-label="Операции"></section>
+      <section class="view" id="view-advice" aria-label="Советы"></section>
+      <section class="view" id="view-budget" aria-label="Бюджет"></section>
+    </main>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="bottom-nav" aria-label="Нижняя навигация">
+    <button type="button" class="bnav-item active" data-tab="overview">
+      <span class="icon" data-icon="layout-dashboard"></span>
+      <span>Обзор</span>
+    </button>
+    <button type="button" class="bnav-item" data-tab="transactions">
+      <span class="icon" data-icon="list"></span>
+      <span>Операции</span>
+    </button>
+    <button type="button" class="bnav-add" id="mobileAddBtn" aria-label="Добавить операцию">
+      <span class="icon" data-icon="plus"></span>
+    </button>
+    <button type="button" class="bnav-item" data-tab="advice">
+      <span class="icon" data-icon="compass"></span>
+      <span>Советы</span>
+      <span class="bnav-dot" id="mobileAdviceDot" hidden></span>
+    </button>
+    <button type="button" class="bnav-item" data-tab="budget">
+      <span class="icon" data-icon="sliders"></span>
+      <span>Бюджет</span>
+    </button>
+  </nav>
+
+  <!-- Add Operation Bottom Sheet -->
+  <div class="sheet-backdrop" id="addSheetBackdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="addSheetTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="addSheetTitle">Новая операция</h2>
+        <button type="button" class="icon-btn" id="addSheetClose" aria-label="Закрыть">
+          <span class="icon" data-icon="x"></span>
+        </button>
+      </div>
+
+      <div class="segmented" role="tablist" id="addModeTabs">
+        <button type="button" class="seg-btn active" data-add-mode="quick">Быстро текстом</button>
+        <button type="button" class="seg-btn" data-add-mode="manual">Вручную</button>
+      </div>
+
+      <!-- Quick Text Mode -->
+      <form id="addQuickForm" class="sheet-form">
+        <label class="field-label" for="addQuickInput">Можно несколько трат одной строкой</label>
+        <textarea id="addQuickInput" class="input textarea" rows="3" placeholder="кофе 350, такси 680 и вкусвилл 2450"></textarea>
+        <div class="chips-row" aria-label="Примеры">
+          <button type="button" class="example-chip" data-example="кофе 350">кофе 350</button>
+          <button type="button" class="example-chip" data-example="такси 650, обед 890">такси 650, обед 890</button>
+          <button type="button" class="example-chip" data-example="вчера аптека 1.2к">вчера аптека 1.2к</button>
+          <button type="button" class="example-chip" data-example="+50000 аванс">+50000 аванс</button>
+        </div>
+        <p class="field-hint">Работает локально без интернета и платных API: распознаёт суммы, даты («вчера»), подписки и ваши привычные места.</p>
+        <button type="submit" class="btn-primary btn-block" id="addQuickSubmit">Добавить</button>
+      </form>
+
+      <!-- Manual Mode -->
+      <form id="addManualForm" class="sheet-form" hidden>
+        <div class="segmented compact" id="manualTypeToggle">
+          <button type="button" class="seg-btn active" data-tx-type="expense">Расход</button>
+          <button type="button" class="seg-btn" data-tx-type="income">Доход</button>
+        </div>
+
+        <div class="amount-input-wrap">
+          <input type="text" inputmode="decimal" id="manualAmount" class="amount-input" placeholder="0" required />
+          <span class="amount-currency" id="manualCurrencySymbol">₽</span>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Категория</span>
+          <div class="cat-grid" id="manualCatGrid"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field-group">
+            <label class="field-label" for="manualMerchant">Место или название</label>
+            <input type="text" id="manualMerchant" class="input" placeholder="Например, ВкусВилл" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="manualDate">Дата</label>
+            <input type="date" id="manualDate" class="input" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="manualNote">Комментарий</label>
+          <input type="text" id="manualNote" class="input" placeholder="Необязательно" />
+        </div>
+
+        <label class="toggle-row">
+          <span class="toggle-copy">
+            <strong>Регулярный платёж</strong>
+            <small>Попадёт в аудит подписок и списаний</small>
+          </span>
+          <input type="checkbox" id="manualRecurring" class="switch-input" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+
+        <button type="submit" class="btn-primary btn-block" id="addManualSubmit">Сохранить операцию</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Transaction Sheet -->
+  <div class="sheet-backdrop" id="editSheetBackdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="editSheetTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="editSheetTitle">Изменить операцию</h2>
+        <button type="button" class="icon-btn" id="editSheetClose" aria-label="Закрыть">
+          <span class="icon" data-icon="x"></span>
+        </button>
+      </div>
+
+      <form id="editTxForm" class="sheet-form">
+        <input type="hidden" id="editTxId" />
+        <div class="segmented compact" id="editTypeToggle">
+          <button type="button" class="seg-btn active" data-tx-type="expense">Расход</button>
+          <button type="button" class="seg-btn" data-tx-type="income">Доход</button>
+        </div>
+
+        <div class="amount-input-wrap">
+          <input type="text" inputmode="decimal" id="editAmount" class="amount-input" required />
+          <span class="amount-currency" id="editCurrencySymbol">₽</span>
+        </div>
+
+        <div class="field-group">
+          <div class="label-split">
+            <span class="field-label">Категория</span>
+            <span class="mini-hint">Смена запомнится для этого места</span>
+          </div>
+          <div class="cat-grid" id="editCatGrid"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field-group">
+            <label class="field-label" for="editMerchant">Место или название</label>
+            <input type="text" id="editMerchant" class="input" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="editDate">Дата</label>
+            <input type="date" id="editDate" class="input" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="editNote">Комментарий</label>
+          <input type="text" id="editNote" class="input" placeholder="Необязательно" />
+        </div>
+
+        <label class="toggle-row">
+          <span class="toggle-copy">
+            <strong>Регулярный платёж</strong>
+            <small>Учитывать в списке ежемесячных списаний</small>
+          </span>
+          <input type="checkbox" id="editRecurring" class="switch-input" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+
+        <div class="sheet-actions-split">
+          <button type="button" class="btn-danger-soft" id="editDeleteBtn">
+            <span class="icon" data-icon="trash-2"></span>
+            <span>Удалить</span>
+          </button>
+          <button type="submit" class="btn-primary flex-1">Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>
