@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=2" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -40,7 +40,7 @@
         </button>
         <button type="button" class="nav-item" data-tab="transactions">
           <span class="icon" data-icon="list"></span>
-          <span>Операции</span>
+          <span>История</span>
         </button>
         <button type="button" class="nav-item" data-tab="advice">
           <span class="icon" data-icon="compass"></span>
@@ -77,7 +77,10 @@
           <strong>Демо-данные.</strong>
           <span>Личный учёт включается при открытии через Telegram-бот.</span>
         </div>
-        <button type="button" class="demo-reset-link" id="demoBannerResetBtn">Сбросить</button>
+        <div class="demo-banner-actions">
+          <button type="button" class="demo-reset-link" id="demoSurveyBtn">Анкета</button>
+          <button type="button" class="demo-reset-link" id="demoBannerResetBtn">Сбросить</button>
+        </div>
       </div>
 
       <!-- Top Bar -->
@@ -106,7 +109,7 @@
 
       <!-- Views Container -->
       <section class="view active" id="view-overview" aria-label="Обзор"></section>
-      <section class="view" id="view-transactions" aria-label="Операции"></section>
+      <section class="view" id="view-transactions" aria-label="История трат"></section>
       <section class="view" id="view-advice" aria-label="Советы"></section>
       <section class="view" id="view-budget" aria-label="Бюджет"></section>
     </main>
@@ -120,7 +123,7 @@
     </button>
     <button type="button" class="bnav-item" data-tab="transactions">
       <span class="icon" data-icon="list"></span>
-      <span>Операции</span>
+      <span>История</span>
     </button>
     <button type="button" class="bnav-add" id="mobileAddBtn" aria-label="Добавить операцию">
       <span class="icon" data-icon="plus"></span>
@@ -135,6 +138,135 @@
       <span>Бюджет</span>
     </button>
   </nav>
+
+  <!-- Onboarding Survey Modal -->
+  <div class="sheet-backdrop modal-center" id="onboardingBackdrop" hidden>
+    <div class="sheet onboarding-sheet" role="dialog" aria-modal="true" aria-labelledby="obTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="ob-top">
+        <span class="ob-step-label mono" id="obStepLabel">Шаг 1 из 4</span>
+        <button type="button" class="demo-reset-link" id="obSkipBtn">Пропустить</button>
+      </div>
+      <div class="ob-progress" aria-hidden="true">
+        <span class="ob-seg active" data-ob-seg="1"></span>
+        <span class="ob-seg" data-ob-seg="2"></span>
+        <span class="ob-seg" data-ob-seg="3"></span>
+        <span class="ob-seg" data-ob-seg="4"></span>
+      </div>
+
+      <!-- Step 1: Income & Currency -->
+      <div class="ob-step" data-ob-step="1">
+        <h2 class="ob-title" id="obTitle">Какая у вас зарплата?</h2>
+        <p class="ob-desc">Укажите основной доход в месяц — так я точнее посчитаю свободный бюджет и план на мечту.</p>
+        <div class="amount-input-wrap">
+          <input type="text" inputmode="decimal" id="obIncome" class="amount-input" placeholder="100 000" />
+          <span class="amount-currency" id="obCurrencySym">₽</span>
+        </div>
+        <div class="chips-row">
+          <button type="button" class="example-chip" data-ob-income="60000">60 000</button>
+          <button type="button" class="example-chip" data-ob-income="100000">100 000</button>
+          <button type="button" class="example-chip" data-ob-income="150000">150 000</button>
+          <button type="button" class="example-chip" data-ob-income="250000">250 000</button>
+        </div>
+        <div class="field-group" style="margin-top:4px">
+          <span class="field-label">Валюта</span>
+          <div class="segmented compact" id="obCurrencySeg">
+            <button type="button" class="seg-btn active" data-ob-cur="RUB">₽ RUB</button>
+            <button type="button" class="seg-btn" data-ob-cur="USD">$ USD</button>
+            <button type="button" class="seg-btn" data-ob-cur="EUR">€ EUR</button>
+            <button type="button" class="seg-btn" data-ob-cur="KZT">₸ KZT</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 2: Fixed Obligations -->
+      <div class="ob-step" data-ob-step="2" hidden>
+        <h2 class="ob-title">Обязательные расходы</h2>
+        <p class="ob-desc">То, что уходит каждый месяц почти без изменений. Если чего-то нет — оставьте 0.</p>
+        <div class="field-group">
+          <label class="field-label" for="obHousing">Квартира (аренда / ипотека / ЖКХ)</label>
+          <input type="number" min="0" step="500" id="obHousing" class="input num" placeholder="25000" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="obCredits">Кредиты и рассрочки</label>
+          <input type="number" min="0" step="500" id="obCredits" class="input num" placeholder="0" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="obOtherFixed">Другие постоянные (связь, подписки, сад)</label>
+          <input type="number" min="0" step="500" id="obOtherFixed" class="input num" placeholder="3000" />
+        </div>
+        <div class="ob-preview-box">
+          <span>Итого обязательные в месяц</span>
+          <strong class="num" id="obFixedTotal">0 ₽</strong>
+        </div>
+      </div>
+
+      <!-- Step 3: Dream Goal -->
+      <div class="ob-step" data-ob-step="3" hidden>
+        <h2 class="ob-title">Есть ли мечта?</h2>
+        <p class="ob-desc">Можно пропустить и добавить позже. Я посчитаю, сколько откладывать каждый месяц, чтобы успеть.</p>
+        <div class="field-group">
+          <label class="field-label" for="obDreamTitle">На что копите?</label>
+          <input type="text" id="obDreamTitle" class="input" placeholder="Например, отпуск, ноутбук, авто" />
+        </div>
+        <div class="form-row-2">
+          <div class="field-group">
+            <label class="field-label" for="obDreamTarget">Сколько нужно</label>
+            <input type="number" min="0" step="1000" id="obDreamTarget" class="input num" placeholder="150000" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="obDreamSaved">Уже отложено</label>
+            <input type="number" min="0" step="1000" id="obDreamSaved" class="input num" placeholder="0" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="obDreamDeadline">К какому сроку</label>
+          <input type="date" id="obDreamDeadline" class="input" />
+          <div class="chips-row">
+            <button type="button" class="example-chip" data-ob-months="3">3 мес</button>
+            <button type="button" class="example-chip" data-ob-months="6">6 мес</button>
+            <button type="button" class="example-chip" data-ob-months="12">1 год</button>
+            <button type="button" class="example-chip" data-ob-months="24">2 года</button>
+          </div>
+        </div>
+        <div class="ob-preview-box accent" id="obDreamPreview" hidden>
+          <span>Чтобы успеть, нужно откладывать</span>
+          <strong class="num" id="obDreamMonthly">—</strong>
+        </div>
+      </div>
+
+      <!-- Step 4: Summary Plan -->
+      <div class="ob-step" data-ob-step="4" hidden>
+        <h2 class="ob-title">Ваш план на месяц</h2>
+        <p class="ob-desc">Проверьте расчёт. При желании сумму свободного бюджета можно поправить вручную.</p>
+        <div class="ob-summary-card">
+          <div class="ob-sum-row"><span>Доход в месяц</span><strong class="num" id="obSumIncome">0 ₽</strong></div>
+          <div class="ob-sum-row"><span>Обязательные траты</span><strong class="num" id="obSumFixed">−0 ₽</strong></div>
+          <div class="ob-sum-row" id="obSumDreamRow" hidden><span>На мечту в месяц</span><strong class="num" style="color:var(--accent)" id="obSumDream">−0 ₽</strong></div>
+          <div class="ob-sum-divider"></div>
+          <div class="ob-sum-row total"><span>Свободно на жизнь</span><strong class="num" id="obSumFree">0 ₽</strong></div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="obBudgetOverride">Месячный лимит расходов</label>
+          <input type="number" min="0" step="500" id="obBudgetOverride" class="input num" />
+          <span class="field-hint" id="obDailyHint">Комфортный лимит в день рассчитается автоматически.</span>
+        </div>
+        <label class="toggle-row" id="obAddFixedWrap">
+          <span class="toggle-copy">
+            <strong>Записать постоянные траты сейчас</strong>
+            <small>Добавит квартиру, кредиты и платежи в этот месяц</small>
+          </span>
+          <input type="checkbox" id="obAddFixedTx" class="switch-input" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="ob-footer">
+        <button type="button" class="btn-secondary" id="obBackBtn" hidden>Назад</button>
+        <button type="button" class="btn-primary flex-1" id="obNextBtn">Далее</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Add Operation Bottom Sheet -->
   <div class="sheet-backdrop" id="addSheetBackdrop" hidden>
@@ -152,7 +284,6 @@
         <button type="button" class="seg-btn" data-add-mode="manual">Вручную</button>
       </div>
 
-      <!-- Quick Text Mode -->
       <form id="addQuickForm" class="sheet-form">
         <label class="field-label" for="addQuickInput">Можно несколько трат одной строкой</label>
         <textarea id="addQuickInput" class="input textarea" rows="3" placeholder="кофе 350, такси 680 и вкусвилл 2450"></textarea>
@@ -166,7 +297,6 @@
         <button type="submit" class="btn-primary btn-block" id="addQuickSubmit">Добавить</button>
       </form>
 
-      <!-- Manual Mode -->
       <form id="addManualForm" class="sheet-form" hidden>
         <div class="segmented compact" id="manualTypeToggle">
           <button type="button" class="seg-btn active" data-tx-type="expense">Расход</button>
@@ -280,9 +410,87 @@
     </div>
   </div>
 
+  <!-- Dream Contribute Sheet -->
+  <div class="sheet-backdrop" id="dreamContributeBackdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dcTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="dcTitle">Отложить на мечту</h2>
+        <button type="button" class="icon-btn" id="dcClose" aria-label="Закрыть">
+          <span class="icon" data-icon="x"></span>
+        </button>
+      </div>
+      <form id="dcForm" class="sheet-form">
+        <input type="hidden" id="dcDreamId" />
+        <div class="ob-preview-box" id="dcInfoBox"></div>
+        <div class="amount-input-wrap">
+          <input type="text" inputmode="decimal" id="dcAmount" class="amount-input" placeholder="0" required />
+          <span class="amount-currency" id="dcCurrencySym">₽</span>
+        </div>
+        <div class="chips-row" id="dcQuickChips"></div>
+        <div class="field-group">
+          <label class="field-label" for="dcNote">Комментарий</label>
+          <input type="text" id="dcNote" class="input" placeholder="Например, с подработки" />
+        </div>
+        <button type="submit" class="btn-primary btn-block">Отложить</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dreams Manage / Create / Edit Sheet -->
+  <div class="sheet-backdrop" id="dreamSheetBackdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dreamSheetTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 class="sheet-title" id="dreamSheetTitle">Мечты и цели</h2>
+        <button type="button" class="icon-btn" id="dreamSheetClose" aria-label="Закрыть">
+          <span class="icon" data-icon="x"></span>
+        </button>
+      </div>
+
+      <div id="dreamsListContainer" class="dreams-sheet-list"></div>
+
+      <form id="dreamForm" class="sheet-form dream-form-box">
+        <input type="hidden" id="dreamEditId" />
+        <div class="label-split">
+          <span class="field-label" id="dreamFormHeading">Новая мечта</span>
+          <button type="button" class="demo-reset-link" id="dreamFormCancelEdit" hidden>Новая вместо правки</button>
+        </div>
+        <div class="field-group">
+          <input type="text" id="dreamTitleInput" class="input" placeholder="Например, поездка в Японию или новый MacBook" required />
+        </div>
+        <div class="form-row-2">
+          <div class="field-group">
+            <label class="field-label" for="dreamTargetInput">Нужно накопить</label>
+            <input type="number" min="1" step="500" id="dreamTargetInput" class="input num" placeholder="180000" required />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="dreamSavedInput">Уже есть</label>
+            <input type="number" min="0" step="500" id="dreamSavedInput" class="input num" placeholder="0" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="dreamDeadlineInput">До какого срока</label>
+          <input type="date" id="dreamDeadlineInput" class="input" required />
+          <div class="chips-row">
+            <button type="button" class="example-chip" data-dream-months="3">3 мес</button>
+            <button type="button" class="example-chip" data-dream-months="6">6 мес</button>
+            <button type="button" class="example-chip" data-dream-months="12">1 год</button>
+            <button type="button" class="example-chip" data-dream-months="24">2 года</button>
+          </div>
+        </div>
+        <div class="ob-preview-box accent" id="dreamCalcPreview" hidden>
+          <span>Нужно откладывать</span>
+          <strong class="num" id="dreamCalcMonthly">—</strong>
+        </div>
+        <button type="submit" class="btn-primary btn-block" id="dreamSubmitBtn">Сохранить мечту</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

@@ -20,6 +20,9 @@ logger = logging.getLogger("traty.main")
 async def _configure_bot(bot, mini_app_url: str) -> None:
     commands = [
         BotCommand(command="start", description="Запустить бота и открыть «Траты»"),
+        BotCommand(command="history", description="История трат с удалением"),
+        BotCommand(command="dream", description="Мечта и план накоплений"),
+        BotCommand(command="profile", description="Анкета: зарплата, квартира, кредиты"),
         BotCommand(command="today", description="Траты за сегодня и дневной лимит"),
         BotCommand(command="stats", description="Сводка месяца и топ категорий"),
         BotCommand(command="advice", description="Советы по экономии и подписки"),

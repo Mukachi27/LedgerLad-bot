@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import calendar
+import math
 from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from src.categories import CATEGORY_MAP, EXPENSE_CATEGORIES, format_amount
+from src.db import (
+    ensure_user,
+    get_category_budgets,
+    get_dream_month_contributions,
+    list_dreams,
+    list_transactions,
+    normalize_merchant_keyword,
+)
 
 
 def _fmt_round(amount: float, currency: str) -> str:
     return format_amount(round(float(amount or 0)), currency)
-from src.db import ensure_user, get_category_budgets, list_transactions, normalize_merchant_keyword
 
 
 MONTH_NAMES_RU = {
@@ -45,6 +53,65 @@ def _plural_ru(n: int, form1: str, form2: str, form5: str) -> str:
     if 2 <= n1 <= 4:
         return form2
     return form5
+
+
+def compute_dreams_summary(
+    user_tg_id: int,
+    month_key: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    today = date.today()
+    mk = month_key or today.strftime("%Y-%m")
+    raw_dreams = list_dreams(user_tg_id, db_path=db_path)
+    month_contribs = get_dream_month_contributions(user_tg_id, mk, db_path=db_path)
+
+    items: list[dict[str, Any]] = []
+    for d in raw_dreams:
+        target = float(d["target_amount"])
+        saved = float(d["saved_amount"])
+        remaining = max(0.0, round(target - saved, 2))
+        try:
+            dl = date.fromisoformat(d["deadline"])
+        except ValueError:
+            dl = today + timedelta(days=180)
+        is_overdue = dl < today and remaining > 0
+        days_left = max(0, (dl - today).days)
+        months_left = max(
+            1,
+            (dl.year - today.year) * 12 + (dl.month - today.month) + (1 if dl.day > today.day else 0),
+        )
+        monthly_needed = int(math.ceil(remaining / months_left)) if remaining > 0 else 0
+        weekly_needed = int(math.ceil(remaining / max(1.0, days_left / 7.0))) if remaining > 0 else 0
+        saved_this_month = round(float(month_contribs.get(d["id"], 0.0)), 2)
+        left_this_month = max(0.0, round(monthly_needed - saved_this_month, 2))
+        progress_pct = min(100.0, round((saved / target) * 100, 1)) if target > 0 else 0.0
+        month_plan_done = remaining <= 0 or left_this_month <= 0
+
+        items.append(
+            {
+                **d,
+                "remaining": remaining,
+                "days_left": days_left,
+                "months_left": months_left,
+                "is_overdue": is_overdue,
+                "monthly_needed": float(monthly_needed),
+                "weekly_needed": float(weekly_needed),
+                "saved_this_month": saved_this_month,
+                "left_this_month": left_this_month,
+                "progress_pct": progress_pct,
+                "month_plan_done": month_plan_done,
+            }
+        )
+
+    active = [i for i in items if i["status"] == "active" and i["remaining"] > 0]
+    return {
+        "items": items,
+        "active_count": len(active),
+        "total_monthly_needed": round(sum(i["monthly_needed"] for i in active), 2),
+        "total_saved_this_month": round(sum(i["saved_this_month"] for i in items), 2),
+        "total_left_this_month": round(sum(i["left_this_month"] for i in active), 2),
+        "primary": active[0] if active else None,
+    }
 
 
 def compute_month_analytics(
@@ -104,7 +171,6 @@ def compute_month_analytics(
         projected_month_spend = spent
     projected_delta = round(projected_month_spend - monthly_budget, 2) if monthly_budget > 0 else 0.0
 
-    # Pace status
     pace_ratio = (projected_month_spend / monthly_budget) if monthly_budget > 0 else 0.0
     if monthly_budget <= 0:
         pace_status = "ok"
@@ -119,7 +185,6 @@ def compute_month_analytics(
     if prev_spent > 0:
         mom_delta_pct = round(((spent - prev_spent) / prev_spent) * 100, 1)
 
-    # Fair same-period comparison for current month
     prev_same_period_spent = 0.0
     for t in prev_txs:
         if t["type"] == "expense":
@@ -131,7 +196,6 @@ def compute_month_analytics(
                 pass
     prev_same_period_spent = round(prev_same_period_spent, 2)
 
-    # Daily spending series
     daily_totals: dict[int, float] = defaultdict(float)
     for t in txs:
         if t["type"] == "expense":
@@ -158,7 +222,6 @@ def compute_month_analytics(
             }
         )
 
-    # Category breakdown
     cur_cat_spent: dict[str, float] = defaultdict(float)
     cur_cat_count: dict[str, int] = defaultdict(int)
     prev_cat_spent: dict[str, float] = defaultdict(float)
@@ -205,7 +268,6 @@ def compute_month_analytics(
         )
     categories_breakdown.sort(key=lambda c: (-c["spent"], -c["limit"], c["name"]))
 
-    # Recurring payments & subscriptions detection
     prev_merchants = {
         normalize_merchant_keyword(t["merchant"])
         for t in prev_txs
@@ -230,11 +292,9 @@ def compute_month_analytics(
                 }
     recurring_items = sorted(recurring_map.values(), key=lambda x: -x["amount"])
     recurring_total = round(sum(r["amount"] for r in recurring_items), 2)
-    # Separate pure subscriptions (excluding housing/rent/utilities)
     subs_items = [r for r in recurring_items if r["category"] == "subscriptions"]
     subs_total = round(sum(r["amount"] for r in subs_items), 2)
 
-    # Small impulse purchases (< 600 in cafe, shopping, entertainment, other)
     impulse_cats = {"cafe", "shopping", "entertainment", "other"}
     small_txs = [
         t for t in txs
@@ -242,7 +302,6 @@ def compute_month_analytics(
     ]
     small_total = round(sum(t["amount"] for t in small_txs), 2)
 
-    # Weekday vs Weekend average spend
     weekday_sum = 0.0
     weekend_sum = 0.0
     weekday_days = 0
@@ -261,10 +320,20 @@ def compute_month_analytics(
     weekend_avg = round(weekend_sum / weekend_days, 2) if weekend_days > 0 else 0.0
     weekend_ratio = round(weekend_avg / weekday_avg, 2) if weekday_avg > 0 else 0.0
 
-    # Today's spend
     today_iso = today.isoformat()
     today_spent = round(sum(t["amount"] for t in txs if t["type"] == "expense" and t["occurred_at"] == today_iso), 2)
     today_count = sum(1 for t in txs if t["occurred_at"] == today_iso)
+
+    fixed_total = round(user["housing_cost"] + user["credits_cost"] + user["other_fixed_cost"], 2)
+    profile = {
+        "onboarding_done": user["onboarding_done"],
+        "monthly_income": user["monthly_income"],
+        "housing_cost": user["housing_cost"],
+        "credits_cost": user["credits_cost"],
+        "other_fixed_cost": user["other_fixed_cost"],
+        "fixed_total": fixed_total,
+    }
+    dreams = compute_dreams_summary(user_tg_id, mk, db_path=db_path)
 
     return {
         "month": mk,
@@ -314,6 +383,8 @@ def compute_month_analytics(
             "weekend_avg": weekend_avg,
             "ratio": weekend_ratio,
         },
+        "profile": profile,
+        "dreams": dreams,
     }
 
 
@@ -330,24 +401,71 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
     recurring = analytics["recurring"]
     small = analytics["small_expenses"]
     wvw = analytics["weekday_vs_weekend"]
+    profile = analytics.get("profile") or {}
+    dreams = analytics.get("dreams") or {}
+    primary_dream = dreams.get("primary")
 
-    if spent == 0:
-        return {
-            "summary": "Добавьте первые траты за месяц — расчёт сразу покажет темп бюджета, перерасход по категориям и где можно сэкономить.",
-            "potential_monthly_savings": 0.0,
-            "score": 100,
-            "recommendations": [
+    # Dream helper recommendation (shown even if spent == 0!)
+    dream_recs: list[dict[str, Any]] = []
+    if primary_dream:
+        if primary_dream["left_this_month"] > 0:
+            dream_recs.append(
                 {
-                    "id": "empty_start",
-                    "title": "Начните с одной фразы",
-                    "body": "Напишите в бот или форму быстрого ввода «кофе 350, такси 650» — операции разложатся по категориям автоматически.",
+                    "id": f"dream_plan_{primary_dream['id']}",
+                    "title": f"План на мечту «{primary_dream['title']}»",
+                    "body": (
+                        f"Чтобы успеть к {primary_dream['deadline']}, отложите ещё "
+                        f"{_fmt_round(primary_dream['left_this_month'], cur)} в этом месяце "
+                        f"(общий темп — {_fmt_round(primary_dream['monthly_needed'], cur)}/мес, "
+                        f"примерно {_fmt_round(primary_dream['weekly_needed'], cur)}/нед)."
+                    ),
+                    "impact_amount": float(primary_dream["left_this_month"]),
+                    "severity": "medium",
+                    "category": None,
+                    "action_label": "Отложить на мечту",
+                    "action_type": "contribute_dream",
+                }
+            )
+        else:
+            dream_recs.append(
+                {
+                    "id": f"dream_done_{primary_dream['id']}",
+                    "title": f"План месяца по мечте выполнен",
+                    "body": (
+                        f"На «{primary_dream['title']}» уже отложено "
+                        f"{_fmt_round(primary_dream['saved_this_month'], cur)} за этот месяц "
+                        f"(всего {_fmt_round(primary_dream['saved_amount'], cur)} из {_fmt_round(primary_dream['target_amount'], cur)})."
+                    ),
                     "impact_amount": 0.0,
                     "severity": "good",
                     "category": None,
-                    "action_label": "Добавить трату",
-                    "action_type": "open_add",
+                    "action_label": "Пополнить ещё",
+                    "action_type": "contribute_dream",
                 }
-            ],
+            )
+
+    if spent == 0:
+        base_recs = dream_recs + [
+            {
+                "id": "empty_start",
+                "title": "Начните с одной фразы",
+                "body": "Напишите в бот или форму быстрого ввода «кофе 350, такси 650» — операции разложатся по категориям автоматически.",
+                "impact_amount": 0.0,
+                "severity": "good",
+                "category": None,
+                "action_label": "Добавить трату",
+                "action_type": "open_add",
+            }
+        ]
+        return {
+            "summary": (
+                f"Добавьте первые траты за месяц — расчёт сразу покажет темп бюджета."
+                if not primary_dream
+                else f"Чтобы накопить на «{primary_dream['title']}», держите темп {_fmt_round(primary_dream['monthly_needed'], cur)}/мес."
+            ),
+            "potential_monthly_savings": 0.0,
+            "score": 100,
+            "recommendations": base_recs,
             "recurring": recurring,
         }
 
@@ -394,6 +512,31 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
                     "action_type": None,
                 }
             )
+
+    # 1b. High fixed obligations share from onboarding survey
+    fixed_total = float(profile.get("fixed_total") or 0)
+    monthly_inc = float(profile.get("monthly_income") or 0)
+    if fixed_total > 0 and monthly_inc > 0 and (fixed_total / monthly_inc) >= 0.55:
+        pct_fixed = round((fixed_total / monthly_inc) * 100)
+        recs.append(
+            {
+                "id": "high_fixed_load",
+                "title": f"Высокая доля обязательных трат: {pct_fixed}%",
+                "body": (
+                    f"Квартира, кредиты и постоянные платежи забирают {_fmt_round(fixed_total, cur)} из "
+                    f"{_fmt_round(monthly_inc, cur)} дохода. Безопасный ориентир — до 50%, "
+                    f"постарайтесь не брать новых рассрочек до снижения нагрузки."
+                ),
+                "impact_amount": 0.0,
+                "severity": "high" if pct_fixed >= 65 else "medium",
+                "category": None,
+                "action_label": "Изменить анкету",
+                "action_type": "open_onboarding",
+            }
+        )
+
+    # Dream cards
+    recs.extend(dream_recs)
 
     # 2. Over-budget / near-limit categories
     over_cats = [c for c in cats if c["limit"] > 0 and c["status"] == "over"]
@@ -483,14 +626,13 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
                 "impact_amount": save_third,
                 "severity": "medium",
                 "category": "cafe",
-                "action_label": "Открыть операции",
+                "action_label": "Открыть историю",
                 "action_type": "open_category",
             }
         )
 
     # 5. Subscriptions audit
     if recurring["subs_count"] >= 3 and recurring["subs_monthly_total"] >= 1200:
-        # Suggest reviewing 25% or least-used subscription
         save_subs = round(recurring["subs_monthly_total"] * 0.3, -1)
         recs.append(
             {
@@ -528,7 +670,6 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
             }
         )
 
-    # Ensure there is always at least one card
     if not recs:
         recs.append(
             {
@@ -543,16 +684,17 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
             }
         )
 
-    # Sort: high first, then medium, then good
     sev_order = {"high": 0, "medium": 1, "good": 2}
     recs.sort(key=lambda r: (sev_order.get(r["severity"], 3), -r["impact_amount"]))
 
-    # Estimate non-overlapping monthly saving potential (avoid double-counting pace_over + categories)
-    cat_impact = sum(r["impact_amount"] for r in recs if r["id"] != "pace_over" and r["severity"] != "good")
+    saving_candidates = [
+        r for r in recs
+        if r["id"] != "pace_over" and not r["id"].startswith("dream_") and r["severity"] != "good"
+    ]
+    cat_impact = sum(r["impact_amount"] for r in saving_candidates)
     pace_impact = next((r["impact_amount"] for r in recs if r["id"] == "pace_over"), 0.0)
     potential = round(min(spent * 0.35, max(pace_impact, cat_impact)), -1) if max(pace_impact, cat_impact) > 0 else 0.0
 
-    # Simple 0..100 health score
     score = 92
     if analytics["pace_status"] == "over":
         score -= 22
@@ -562,7 +704,6 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
     score -= min(12, len(warn_cats) * 4)
     score = max(25, min(100, score))
 
-    # Crisp executive summary
     if analytics["pace_status"] == "over":
         summary = (
             f"Темп расходов выше плана: прогноз месяца — {_fmt_round(projected, cur)}. "
@@ -571,13 +712,13 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
     elif analytics["pace_status"] == "warn":
         summary = (
             f"Расходы идут вплотную к бюджету ({int(round(analytics['budget_pct']))}%). "
-            f"Пара точечных правок даст запас примерно {format_amount(potential, cur)}/мес."
+            f"Пара точечных правок даст запас примерно {_fmt_round(potential, cur)}/мес."
         )
     else:
         if potential > 0:
             summary = (
                 f"Общий бюджет под контролем, но в отдельных категориях есть резерв экономии "
-                f"около {format_amount(potential, cur)} в месяц."
+                f"около {_fmt_round(potential, cur)} в месяц."
             )
         else:
             summary = "Бюджет в здоровом темпе — значимых перерасходов не обнаружено."
@@ -586,6 +727,6 @@ def build_recommendations(analytics: dict[str, Any], currency: str | None = None
         "summary": summary,
         "potential_monthly_savings": float(max(0.0, potential)),
         "score": score,
-        "recommendations": recs[:6],
+        "recommendations": recs[:7],
         "recurring": recurring,
     }

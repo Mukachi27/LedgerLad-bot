@@ -18,6 +18,8 @@
     "search": `<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>`,
     "download": `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`,
     "trash-2": `<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>`,
+    "pencil": `<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>`,
+    "target": `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>`,
     "shopping-basket": `<path d="M5 11l4-7"/><path d="M19 11l-4-7"/><path d="M2 11h20"/><path d="M3.5 11l1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4"/>`,
     "coffee": `<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/>`,
     "car": `<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9L18 10l-2.3-4.6A2 2 0 0 0 13.9 4H10a2 2 0 0 0-1.8 1.1L6 10l-2.5 1.1C2.7 11.3 2 12.1 2 13v3c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M9 17h6"/>`,
@@ -34,9 +36,8 @@
   };
 
   const CURRENCY_SYM = { RUB: "₽", USD: "$", EUR: "€", KZT: "₸", USDT: "USDT" };
-  const MONTH_NAMES = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
   const MONTH_GEN = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
-  const TAB_TITLES = { overview: "Обзор", transactions: "Операции", advice: "Советы", budget: "Бюджет" };
+  const TAB_TITLES = { overview: "Обзор", transactions: "История трат", advice: "Советы", budget: "Бюджет" };
 
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 
@@ -47,9 +48,11 @@
     user: null,
     isDemo: true,
     botConfigured: false,
+    onboardingRequired: false,
     categories: [],
     analytics: null,
     advice: null,
+    dreams: { items: [], active_count: 0, total_monthly_needed: 0, primary: null },
     transactions: [],
     rulesCount: 0,
     privacy: localStorage.getItem("traty_privacy") === "1",
@@ -61,6 +64,11 @@
     editType: "expense",
     editCategory: "food",
     selectedChartDay: null,
+    confirmDeleteId: null,
+    confirmDeleteTimer: null,
+    obStep: 1,
+    obCurrency: "RUB",
+    obShownOnce: false,
   };
 
   function svgIcon(name, strokeWidth = 1.75) {
@@ -119,6 +127,12 @@
     return fmtMoney(value, currency, showSign, true);
   }
 
+  function parseNumInput(val) {
+    const cleaned = String(val || "").replace(/\s+/g, "").replace(",", ".");
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : 0;
+  }
+
   function hexAlpha(hex, alpha = 0.14) {
     const clean = (hex || "#7C828D").replace("#", "");
     if (clean.length !== 6) return "rgba(124,130,141,0.14)";
@@ -130,10 +144,29 @@
 
   function todayIso() {
     const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function addMonthsIso(months) {
+    const d = new Date();
+    const t = new Date(d.getFullYear(), d.getMonth() + Number(months || 6), 1);
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-01`;
+  }
+
+  function calcMonthlyForDream(target, saved, deadlineIso) {
+    const rem = Math.max(0, Number(target || 0) - Number(saved || 0));
+    if (rem <= 0) return { monthly: 0, monthsLeft: 0 };
+    const now = new Date();
+    let dl = new Date(now.getFullYear(), now.getMonth() + 6, 1);
+    if (deadlineIso && /^\d{4}-\d{2}-\d{2}$/.test(deadlineIso)) {
+      const [y, m, d] = deadlineIso.split("-").map(Number);
+      dl = new Date(y, m - 1, d);
+    }
+    const monthsLeft = Math.max(
+      1,
+      (dl.getFullYear() - now.getFullYear()) * 12 + (dl.getMonth() - now.getMonth()) + (dl.getDate() > now.getDate() ? 1 : 0)
+    );
+    return { monthly: Math.ceil(rem / monthsLeft), monthsLeft };
   }
 
   function formatDateHeading(iso) {
@@ -150,6 +183,13 @@
   function formatShortDate(iso) {
     const [, m, d] = iso.split("-").map(Number);
     return `${d} ${MONTH_GEN[m - 1] || ""}`;
+  }
+
+  function formatDeadlineLabel(iso) {
+    if (!iso) return "";
+    const [y, m] = iso.split("-").map(Number);
+    const names = ["янв","фев","мар","апр","май","июн","июл","авг","сен","окт","ноя","дек"];
+    return `${names[(m - 1) || 0]} ${y}`;
   }
 
   function resolveEffectiveTheme() {
@@ -219,20 +259,101 @@
     if (data.user) state.user = data.user;
     if (typeof data.is_demo === "boolean") state.isDemo = data.is_demo;
     if (typeof data.bot_configured === "boolean") state.botConfigured = data.bot_configured;
+    if (typeof data.onboarding_required === "boolean") state.onboardingRequired = data.onboarding_required;
     if (data.categories) state.categories = data.categories;
     if (data.month) state.month = data.month;
     if (data.available_months) state.availableMonths = data.available_months;
     if (data.analytics) state.analytics = data.analytics;
     if (data.advice) state.advice = data.advice;
+    if (data.dreams) state.dreams = data.dreams;
     if (data.transactions) state.transactions = data.transactions;
     if (typeof data.rules_count === "number") state.rulesCount = data.rules_count;
     renderAll();
+
+    if (state.onboardingRequired && !state.obShownOnce) {
+      state.obShownOnce = true;
+      openOnboarding(1);
+    }
   }
 
   async function loadBootstrap(monthKey = "") {
     const qs = monthKey ? `?month=${encodeURIComponent(monthKey)}` : "";
     const data = await api(`/api/bootstrap${qs}`);
     applyStatePayload(data);
+  }
+
+  // Dream Spotlight Card
+  function buildDreamCard() {
+    const primary = state.dreams && state.dreams.primary;
+    const totalCount = (state.dreams && state.dreams.items && state.dreams.items.length) || 0;
+    if (!primary) {
+      return `
+        <div class="card dream-card ov-dream">
+          <div class="dream-head">
+            <div class="dream-head-left">
+              <span class="dream-icon">${svgIcon("target")}</span>
+              <div class="dream-copy">
+                <span class="dream-kicker">Мечта</span>
+                <h2 class="dream-title">Поставьте цель накопления</h2>
+              </div>
+            </div>
+          </div>
+          <p class="spotlight-body">Напишите мечту, нужную сумму и срок — я посчитаю, сколько откладывать каждый месяц, чтобы успеть.</p>
+          <div class="dream-actions">
+            <button type="button" class="btn-primary" id="dreamEmptyAddBtn">
+              <span class="icon" style="width:15px;height:15px">${svgIcon("plus")}</span>
+              <span>Задать мечту</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    const pct = Math.min(100, Math.max(0, primary.progress_pct || 0));
+    const deadlineText = primary.is_overdue
+      ? "срок прошёл"
+      : `до ${formatDeadlineLabel(primary.deadline)} · ${primary.months_left} мес.`;
+    const planHtml = primary.month_plan_done
+      ? `<div class="dream-plan-strip done">
+          <span>План месяца выполнен</span>
+          <strong class="num money-blur">+${fmtRound(primary.saved_this_month)}</strong>
+        </div>`
+      : `<div class="dream-plan-strip">
+          <span>Отложить в этом мес. (~${fmtRound(primary.weekly_needed)}/нед)</span>
+          <strong class="num money-blur">${fmtRound(primary.left_this_month)}</strong>
+        </div>`;
+
+    return `
+      <div class="card dream-card ov-dream">
+        <div class="dream-head">
+          <div class="dream-head-left">
+            <span class="dream-icon">${svgIcon("target")}</span>
+            <div class="dream-copy">
+              <span class="dream-kicker">Мечта · ${esc(deadlineText)}</span>
+              <h2 class="dream-title">${esc(primary.title)}</h2>
+            </div>
+          </div>
+          <span class="pill pill-ok mono">${Math.round(pct)}%</span>
+        </div>
+        <div class="dream-amounts">
+          <span><strong class="num money-blur">${fmtRound(primary.saved_amount)}</strong> из <span class="money-blur">${fmtRound(primary.target_amount)}</span></span>
+          <span class="mono money-blur">ост. ${fmtRound(primary.remaining)}</span>
+        </div>
+        <div class="progress-track" style="margin-bottom:0">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
+        ${planHtml}
+        <div class="dream-actions">
+          <button type="button" class="btn-primary flex-1" id="dreamQuickContributeBtn" data-dream-id="${primary.id}">
+            <span class="icon" style="width:15px;height:15px">${svgIcon("plus")}</span>
+            <span>Отложить</span>
+          </button>
+          <button type="button" class="btn-secondary" id="dreamManageBtn">
+            <span>${totalCount > 1 ? `Все (${totalCount})` : "Изменить"}</span>
+          </button>
+        </div>
+      </div>
+    `;
   }
 
   // Build SVG Daily Spending Bar Chart
@@ -317,14 +438,15 @@
     `;
   }
 
-  function renderTxRow(tx, showDate = false) {
+  function renderTxRow(tx, showDate = false, withInlineDelete = false) {
     const isIncome = tx.type === "income";
     const bg = isIncome ? "var(--accent-soft)" : hexAlpha(tx.category_color, 0.13);
     const fg = isIncome ? "var(--accent)" : tx.category_color;
     const subParts = [tx.category_name];
     if (showDate) subParts.push(formatShortDate(tx.occurred_at));
     if (tx.note) subParts.push(tx.note);
-    return `
+
+    const rowBtn = `
       <button type="button" class="tx-row" data-edit-tx="${tx.id}">
         <span class="cat-icon" style="background:${bg};color:${fg}">
           <span class="icon">${svgIcon(tx.category_icon)}</span>
@@ -338,6 +460,17 @@
         </span>
         <span class="tx-amount num money-blur ${isIncome ? "income" : ""}">${fmtMoney(isIncome ? tx.amount : -tx.amount, tx.currency, isIncome)}</span>
       </button>
+    `;
+
+    if (!withInlineDelete) return rowBtn;
+    const isConfirming = state.confirmDeleteId === tx.id;
+    return `
+      <div class="tx-item-wrap">
+        ${rowBtn}
+        <button type="button" class="tx-inline-del ${isConfirming ? "confirm" : ""}" data-inline-del="${tx.id}" aria-label="Удалить операцию">
+          ${isConfirming ? "Удалить?" : `<span class="icon">${svgIcon("trash-2")}</span>`}
+        </button>
+      </div>
     `;
   }
 
@@ -405,10 +538,10 @@
 
     const topRec = adv.recommendations && adv.recommendations[0];
     const spotlightHtml = topRec ? `
-      <div class="card spotlight-card sev-${topRec.severity}">
+      <div class="card spotlight-card sev-${topRec.severity} ov-spotlight">
         <div class="spotlight-meta">
           <span class="hero-caption">Главный совет</span>
-          ${topRec.impact_amount > 0 ? `<span class="pill ${topRec.severity === "high" ? "pill-over" : "pill-warn"} money-blur">до ${fmtMoney(topRec.impact_amount)}</span>` : `<span class="pill pill-ok">Норма</span>`}
+          ${topRec.impact_amount > 0 ? `<span class="pill ${topRec.severity === "high" ? "pill-over" : "pill-warn"} money-blur">до ${fmtRound(topRec.impact_amount)}</span>` : `<span class="pill pill-ok">Норма</span>`}
         </div>
         <h3 class="spotlight-title">${esc(topRec.title)}</h3>
         <p class="spotlight-body">${esc(topRec.body)}</p>
@@ -423,13 +556,13 @@
 
     const recent = state.transactions.slice(0, 5);
     const recentHtml = recent.length
-      ? `<div class="tx-list">${recent.map((t) => renderTxRow(t, true)).join("")}</div>`
+      ? `<div class="tx-list">${recent.map((t) => renderTxRow(t, true, false)).join("")}</div>`
       : `<div class="empty-state"><strong>Операций пока нет</strong><p>Добавьте расход или доход кнопкой «+».</p></div>`;
 
     el.innerHTML = `
       <div class="overview-grid">
         <div class="overview-col">
-          <div class="card hero-card">
+          <div class="card hero-card ov-hero">
             <div class="hero-top">
               <span class="hero-caption">Потрачено за месяц</span>
               ${pacePill}
@@ -455,7 +588,7 @@
             </div>
           </div>
 
-          <div class="kpi-row">
+          <div class="kpi-row ov-kpi">
             <div class="kpi-card">
               <span class="kpi-label">${a.is_current_month && a.days_left > 0 ? `Можно в день (${a.days_left} дн.)` : "Среднее в день"}</span>
               <span class="kpi-value num money-blur">${fmtRound(a.is_current_month && a.days_left > 0 ? a.safe_to_spend_daily : a.daily_avg)}</span>
@@ -468,7 +601,7 @@
             </div>
           </div>
 
-          <div class="card">
+          <div class="card ov-chart">
             <div class="card-head">
               <h2 class="card-title">Траты по дням</h2>
               <span class="hero-caption mono">~${fmtRound(a.daily_avg)}/день</span>
@@ -476,7 +609,7 @@
             ${buildDailyChart(a)}
           </div>
 
-          <div class="card">
+          <div class="card ov-cats">
             <div class="card-head">
               <h2 class="card-title">Категории</h2>
               <button type="button" class="card-link" data-jump-tab="budget">
@@ -489,7 +622,7 @@
         </div>
 
         <div class="overview-col">
-          <div class="card quick-card">
+          <div class="card quick-card ov-quick">
             <form class="quick-form" id="inlineQuickForm">
               <input type="text" class="quick-input" id="inlineQuickInput" placeholder="кофе 350, такси 680..." autocomplete="off" />
               <button type="submit" class="quick-submit">Добавить</button>
@@ -497,13 +630,15 @@
             <p class="quick-hint">Локальный разбор без платных API · «+50000 аванс», «вчера аптека 1.2к»</p>
           </div>
 
+          ${buildDreamCard()}
+
           ${spotlightHtml}
 
-          <div class="card">
+          <div class="card ov-recent">
             <div class="card-head">
               <h2 class="card-title">Последние операции</h2>
               <button type="button" class="card-link" data-jump-tab="transactions">
-                <span>Все</span>
+                <span>История</span>
                 <span class="icon">${svgIcon("chevron-right")}</span>
               </button>
             </div>
@@ -513,7 +648,6 @@
       </div>
     `;
 
-    // Wire overview events
     const inlineForm = document.getElementById("inlineQuickForm");
     if (inlineForm) {
       inlineForm.addEventListener("submit", async (e) => {
@@ -524,6 +658,15 @@
         await submitQuickText(val, inp);
       });
     }
+
+    const contribBtn = document.getElementById("dreamQuickContributeBtn");
+    if (contribBtn) {
+      contribBtn.addEventListener("click", () => openContributeSheet(Number(contribBtn.getAttribute("data-dream-id"))));
+    }
+    const manageBtn = document.getElementById("dreamManageBtn");
+    if (manageBtn) manageBtn.addEventListener("click", () => openDreamsSheet());
+    const emptyDreamBtn = document.getElementById("dreamEmptyAddBtn");
+    if (emptyDreamBtn) emptyDreamBtn.addEventListener("click", () => openDreamsSheet());
 
     el.querySelectorAll(".chart-bar-hit").forEach((bar) => {
       bar.addEventListener("click", () => {
@@ -559,7 +702,6 @@
       return true;
     });
 
-    // Group by date
     const groups = new Map();
     filtered.forEach((t) => {
       if (!groups.has(t.occurred_at)) groups.set(t.occurred_at, []);
@@ -581,7 +723,7 @@
                 <span class="mono money-blur">${daySpent > 0 ? fmtMoney(-daySpent) : ""}</span>
               </div>
               <div class="card day-group-card">
-                <div class="tx-list">${list.map((t) => renderTxRow(t, false)).join("")}</div>
+                <div class="tx-list">${list.map((t) => renderTxRow(t, false, true)).join("")}</div>
               </div>
             </div>
           `;
@@ -615,7 +757,7 @@
       </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;padding:0 2px;font-size:12.5px;color:var(--muted)">
-        <span>Показано: ${filtered.length} ${pluralRu(filtered.length, "операция", "операции", "операций")}</span>
+        <span>Показано: ${filtered.length} ${pluralRu(filtered.length, "операция", "операции", "операций")} · нажмите корзину для удаления</span>
         ${state.filters.category !== "all" || state.filters.type !== "all" || q
           ? `<button type="button" id="resetFiltersBtn" style="color:var(--accent);font-weight:600">Сбросить</button>`
           : ""}
@@ -660,6 +802,39 @@
 
     document.getElementById("txExportBtn").addEventListener("click", downloadCsv);
     wireTxRows(el);
+    wireInlineDeletes(el);
+  }
+
+  function wireInlineDeletes(root) {
+    root.querySelectorAll("[data-inline-del]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const txId = Number(btn.getAttribute("data-inline-del"));
+        if (state.confirmDeleteId !== txId) {
+          state.confirmDeleteId = txId;
+          clearTimeout(state.confirmDeleteTimer);
+          state.confirmDeleteTimer = setTimeout(() => {
+            state.confirmDeleteId = null;
+            if (state.tab === "transactions") renderTransactions();
+          }, 3500);
+          haptic("light");
+          renderTransactions();
+          return;
+        }
+        clearTimeout(state.confirmDeleteTimer);
+        state.confirmDeleteId = null;
+        try {
+          const res = await api(`/api/transactions/${txId}?month=${encodeURIComponent(state.month)}`, {
+            method: "DELETE",
+          });
+          applyStatePayload(res);
+          haptic("success");
+          showToast("Трата удалена из истории", "info");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
   }
 
   function renderAdvice() {
@@ -672,7 +847,7 @@
 
     const recCardsHtml = (adv.recommendations || []).map((r) => {
       const badgeCls = r.severity === "high" ? "pill-over" : (r.severity === "medium" ? "pill-warn" : "pill-ok");
-      const badgeTxt = r.impact_amount > 0 ? `≈ ${fmtMoney(r.impact_amount)}/мес` : (r.severity === "good" ? "В порядке" : "Факт");
+      const badgeTxt = r.impact_amount > 0 ? `≈ ${fmtRound(r.impact_amount)}/мес` : (r.severity === "good" ? "В порядке" : "Факт");
       const actionBtn = r.action_label
         ? `<button type="button" class="rec-action" data-action="${r.action_type}" data-cat="${r.category || ""}">${esc(r.action_label)}</button>`
         : "";
@@ -697,9 +872,9 @@
               </span>
               <span class="tx-info">
                 <span class="tx-merchant">${esc(item.merchant)}</span>
-                <span class="tx-sub">${esc(item.category_name)} · ${fmtMoney(item.amount * 12)}/год</span>
+                <span class="tx-sub">${esc(item.category_name)} · ${fmtRound(item.amount * 12)}/год</span>
               </span>
-              <span class="tx-amount num money-blur">${fmtMoney(item.amount)}/мес</span>
+              <span class="tx-amount num money-blur">${fmtRound(item.amount)}/мес</span>
             </div>
           `).join("")}
         </div>`
@@ -715,13 +890,13 @@
         <div class="advice-metrics">
           <div class="metric-box">
             <span>Потенциал экономии</span>
-            <strong class="num money-blur" style="color:var(--accent)">${fmtMoney(adv.potential_monthly_savings)}</strong>
-            <small>в месяц (~${fmtMoney(adv.potential_monthly_savings * 12)}/год)</small>
+            <strong class="num money-blur" style="color:var(--accent)">${fmtRound(adv.potential_monthly_savings)}</strong>
+            <small>в месяц (~${fmtRound(adv.potential_monthly_savings * 12)}/год)</small>
           </div>
           <div class="metric-box">
             <span>Регулярные списания</span>
-            <strong class="num money-blur">${fmtMoney(rec.monthly_total)}</strong>
-            <small>подписки: ${fmtMoney(rec.subs_monthly_total)}/мес</small>
+            <strong class="num money-blur">${fmtRound(rec.monthly_total)}</strong>
+            <small>подписки: ${fmtRound(rec.subs_monthly_total)}/мес</small>
           </div>
         </div>
       </div>
@@ -731,7 +906,7 @@
       <div class="card">
         <div class="card-head">
           <h2 class="card-title">Подписки и регулярные</h2>
-          <span class="hero-caption mono money-blur">${fmtMoney(rec.yearly_total)}/год</span>
+          <span class="hero-caption mono money-blur">${fmtRound(rec.yearly_total)}/год</span>
         </div>
         ${subsHtml}
       </div>
@@ -743,7 +918,12 @@
         const cat = btn.getAttribute("data-cat");
         if (type === "open_add") openAddSheet("quick");
         else if (type === "open_budget" || type === "edit_limit") switchTab("budget");
-        else if (type === "open_category") {
+        else if (type === "open_onboarding") openOnboarding(1);
+        else if (type === "contribute_dream") {
+          const primary = state.dreams && state.dreams.primary;
+          if (primary) openContributeSheet(primary.id);
+          else openDreamsSheet();
+        } else if (type === "open_category") {
           state.filters.category = cat || "all";
           state.filters.type = "expense";
           switchTab("transactions");
@@ -758,6 +938,7 @@
     const u = state.user;
     if (!a || !u) return;
 
+    const prof = a.profile || {};
     const currencies = ["RUB", "USD", "EUR", "KZT"];
     const catRows = a.categories.map((c) => {
       const barPct = c.limit > 0 ? Math.min(100, c.limit_pct) : 0;
@@ -782,6 +963,31 @@
     }).join("");
 
     el.innerHTML = `
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Финансовый профиль</h2>
+          <button type="button" class="card-link" id="openOnboardingBtn">Изменить анкету</button>
+        </div>
+        <div class="profile-grid">
+          <div class="metric-box">
+            <span>Зарплата / доход</span>
+            <strong class="num money-blur">${fmtRound(prof.monthly_income || 0)}</strong>
+          </div>
+          <div class="metric-box">
+            <span>Квартира и ЖКХ</span>
+            <strong class="num money-blur">${fmtRound(prof.housing_cost || 0)}</strong>
+          </div>
+          <div class="metric-box">
+            <span>Кредиты</span>
+            <strong class="num money-blur">${fmtRound(prof.credits_cost || 0)}</strong>
+          </div>
+          <div class="metric-box">
+            <span>Прочие постоянные</span>
+            <strong class="num money-blur">${fmtRound(prof.other_fixed_cost || 0)}</strong>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <h2 class="card-title">Месячный бюджет</h2>
@@ -853,13 +1059,15 @@
           <div class="settings-row">
             <div class="settings-copy">
               <strong>Демо-данные</strong>
-              <span>Вернуть исходный набор операций</span>
+              <span>Вернуть исходный набор операций и мечту</span>
             </div>
             <button type="button" class="btn-secondary" id="budgetResetDemoBtn">Сбросить</button>
           </div>
         ` : ""}
       </div>
     `;
+
+    document.getElementById("openOnboardingBtn").addEventListener("click", () => openOnboarding(1));
 
     document.getElementById("saveTotalBudgetBtn").addEventListener("click", async () => {
       const val = Number(document.getElementById("totalBudgetInput").value || 0);
@@ -890,8 +1098,7 @@
     document.getElementById("saveCatLimitsBtn").addEventListener("click", async () => {
       const category_limits = {};
       el.querySelectorAll("[data-limit-cat]").forEach((inp) => {
-        const slug = inp.getAttribute("data-limit-cat");
-        category_limits[slug] = Number(inp.value || 0);
+        category_limits[inp.getAttribute("data-limit-cat")] = Number(inp.value || 0);
       });
       try {
         const res = await api("/api/budget", { method: "PUT", body: { category_limits, month: state.month } });
@@ -954,6 +1161,7 @@
 
   function switchTab(tab) {
     state.tab = tab;
+    state.confirmDeleteId = null;
     document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
     const target = document.getElementById(`view-${tab}`);
     if (target) target.classList.add("active");
@@ -966,6 +1174,259 @@
     haptic("light");
   }
 
+  // --- Onboarding Survey Modal ---
+  function openOnboarding(step = 1) {
+    const u = state.user || {};
+    state.obCurrency = u.currency || "RUB";
+    document.getElementById("obIncome").value = u.monthly_income > 0 ? String(Math.round(u.monthly_income)) : "";
+    document.getElementById("obHousing").value = u.housing_cost > 0 ? String(Math.round(u.housing_cost)) : "";
+    document.getElementById("obCredits").value = u.credits_cost > 0 ? String(Math.round(u.credits_cost)) : "";
+    document.getElementById("obOtherFixed").value = u.other_fixed_cost > 0 ? String(Math.round(u.other_fixed_cost)) : "";
+    document.getElementById("obDreamTitle").value = "";
+    document.getElementById("obDreamTarget").value = "";
+    document.getElementById("obDreamSaved").value = "";
+    document.getElementById("obDreamDeadline").value = addMonthsIso(6);
+    document.getElementById("obAddFixedTx").checked = false;
+    updateObCurrencyUI();
+    updateObLiveCalcs();
+    document.getElementById("onboardingBackdrop").hidden = false;
+    setObStep(step);
+  }
+
+  function closeOnboarding() {
+    document.getElementById("onboardingBackdrop").hidden = true;
+  }
+
+  function updateObCurrencyUI() {
+    document.getElementById("obCurrencySym").textContent = CURRENCY_SYM[state.obCurrency] || "₽";
+    document.querySelectorAll("#obCurrencySeg .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-ob-cur") === state.obCurrency);
+    });
+  }
+
+  function updateObLiveCalcs() {
+    const cur = state.obCurrency;
+    const inc = Math.max(0, parseNumInput(document.getElementById("obIncome").value));
+    const hou = Math.max(0, parseNumInput(document.getElementById("obHousing").value));
+    const crd = Math.max(0, parseNumInput(document.getElementById("obCredits").value));
+    const oth = Math.max(0, parseNumInput(document.getElementById("obOtherFixed").value));
+    const fixed = hou + crd + oth;
+    document.getElementById("obFixedTotal").textContent = fmtRound(fixed, cur);
+
+    const dTitle = document.getElementById("obDreamTitle").value.trim();
+    const dTarget = Math.max(0, parseNumInput(document.getElementById("obDreamTarget").value));
+    const dSaved = Math.max(0, parseNumInput(document.getElementById("obDreamSaved").value));
+    const dDl = document.getElementById("obDreamDeadline").value;
+    let dreamMonthly = 0;
+    const previewEl = document.getElementById("obDreamPreview");
+    if (dTarget > 0) {
+      const calc = calcMonthlyForDream(dTarget, dSaved, dDl);
+      dreamMonthly = calc.monthly;
+      previewEl.hidden = false;
+      document.getElementById("obDreamMonthly").textContent = `${fmtRound(dreamMonthly, cur)}/мес`;
+    } else {
+      previewEl.hidden = true;
+    }
+
+    const free = Math.max(0, inc - fixed - dreamMonthly);
+    document.getElementById("obSumIncome").textContent = fmtRound(inc, cur);
+    document.getElementById("obSumFixed").textContent = `−${fmtRound(fixed, cur)}`;
+    document.getElementById("obSumDreamRow").hidden = !(dTitle && dreamMonthly > 0);
+    document.getElementById("obSumDream").textContent = `−${fmtRound(dreamMonthly, cur)}`;
+    document.getElementById("obSumFree").textContent = fmtRound(free, cur);
+    document.getElementById("obAddFixedWrap").hidden = fixed <= 0;
+
+    if (state.obStep === 4 && !document.getElementById("obBudgetOverride").dataset.touched) {
+      const suggested = inc > 0 ? free : Math.round((state.user && state.user.monthly_budget) || 85000);
+      document.getElementById("obBudgetOverride").value = String(Math.round(suggested));
+      document.getElementById("obDailyHint").textContent = `Ориентир на каждый день: ~${fmtRound(suggested / 30, cur)}/день`;
+    }
+  }
+
+  function setObStep(step) {
+    state.obStep = Math.max(1, Math.min(4, step));
+    document.getElementById("obStepLabel").textContent = `Шаг ${state.obStep} из 4`;
+    document.querySelectorAll("[data-ob-seg]").forEach((s) => {
+      s.classList.toggle("active", Number(s.getAttribute("data-ob-seg")) <= state.obStep);
+    });
+    document.querySelectorAll("[data-ob-step]").forEach((el) => {
+      el.hidden = Number(el.getAttribute("data-ob-step")) !== state.obStep;
+    });
+    document.getElementById("obBackBtn").hidden = state.obStep === 1;
+    document.getElementById("obNextBtn").textContent = state.obStep === 4 ? "Начать учёт" : "Далее";
+    if (state.obStep === 4) {
+      delete document.getElementById("obBudgetOverride").dataset.touched;
+    }
+    updateObLiveCalcs();
+  }
+
+  async function submitOnboarding(skip = false) {
+    try {
+      if (skip) {
+        const res = await api("/api/onboarding", { method: "POST", body: { skip: true, month: state.month } });
+        applyStatePayload(res);
+        closeOnboarding();
+        return;
+      }
+      const dTitle = document.getElementById("obDreamTitle").value.trim();
+      const dTarget = parseNumInput(document.getElementById("obDreamTarget").value);
+      const payload = {
+        month: state.month,
+        currency: state.obCurrency,
+        monthly_income: parseNumInput(document.getElementById("obIncome").value),
+        housing_cost: parseNumInput(document.getElementById("obHousing").value),
+        credits_cost: parseNumInput(document.getElementById("obCredits").value),
+        other_fixed_cost: parseNumInput(document.getElementById("obOtherFixed").value),
+        monthly_budget: parseNumInput(document.getElementById("obBudgetOverride").value),
+        add_fixed_transactions: document.getElementById("obAddFixedTx").checked,
+      };
+      if (dTitle && dTarget > 0) {
+        payload.dream = {
+          title: dTitle,
+          target_amount: dTarget,
+          saved_amount: parseNumInput(document.getElementById("obDreamSaved").value),
+          deadline: document.getElementById("obDreamDeadline").value || addMonthsIso(6),
+        };
+      }
+      const res = await api("/api/onboarding", { method: "POST", body: payload });
+      applyStatePayload(res);
+      closeOnboarding();
+      haptic("success");
+      showToast("Профиль и бюджет настроены", "success");
+    } catch (e) {
+      showToast(e.message, "error");
+    }
+  }
+
+  // --- Dream Sheets ---
+  function openContributeSheet(dreamId) {
+    const dream = (state.dreams.items || []).find((d) => d.id === dreamId);
+    if (!dream) return;
+    document.getElementById("dcDreamId").value = dream.id;
+    document.getElementById("dcTitle").textContent = `В копилку: ${dream.title}`;
+    document.getElementById("dcCurrencySym").textContent = CURRENCY_SYM[(state.user && state.user.currency) || "RUB"] || "₽";
+    document.getElementById("dcAmount").value = dream.left_this_month > 0 ? String(Math.round(dream.left_this_month)) : "";
+    document.getElementById("dcNote").value = "";
+    document.getElementById("dcInfoBox").innerHTML = `
+      <span>${dream.left_this_month > 0 ? "Осталось отложить в этом месяце" : "Накоплено всего"}</span>
+      <strong class="num">${fmtRound(dream.left_this_month > 0 ? dream.left_this_month : dream.saved_amount)}</strong>
+    `;
+    const chips = [1000, 3000, 5000];
+    if (dream.left_this_month > 0 && !chips.includes(Math.round(dream.left_this_month))) {
+      chips.unshift(Math.round(dream.left_this_month));
+    }
+    const chipsEl = document.getElementById("dcQuickChips");
+    chipsEl.innerHTML = chips.map((v, i) => `
+      <button type="button" class="example-chip" data-dc-amt="${v}">${i === 0 && dream.left_this_month === v ? `План (${fmtRound(v)})` : `+${fmtRound(v)}`}</button>
+    `).join("");
+    chipsEl.querySelectorAll("[data-dc-amt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("dcAmount").value = btn.getAttribute("data-dc-amt");
+      });
+    });
+    document.getElementById("dreamContributeBackdrop").hidden = false;
+    setTimeout(() => document.getElementById("dcAmount").focus(), 40);
+  }
+
+  function closeContributeSheet() {
+    document.getElementById("dreamContributeBackdrop").hidden = true;
+  }
+
+  function resetDreamForm() {
+    document.getElementById("dreamEditId").value = "";
+    document.getElementById("dreamFormHeading").textContent = "Новая мечта";
+    document.getElementById("dreamFormCancelEdit").hidden = true;
+    document.getElementById("dreamTitleInput").value = "";
+    document.getElementById("dreamTargetInput").value = "";
+    document.getElementById("dreamSavedInput").value = "";
+    document.getElementById("dreamDeadlineInput").value = addMonthsIso(6);
+    updateDreamCalcPreview();
+  }
+
+  function updateDreamCalcPreview() {
+    const target = parseNumInput(document.getElementById("dreamTargetInput").value);
+    const saved = parseNumInput(document.getElementById("dreamSavedInput").value);
+    const dl = document.getElementById("dreamDeadlineInput").value;
+    const box = document.getElementById("dreamCalcPreview");
+    if (target > 0) {
+      const calc = calcMonthlyForDream(target, saved, dl);
+      box.hidden = false;
+      document.getElementById("dreamCalcMonthly").textContent = `${fmtRound(calc.monthly)}/мес`;
+    } else {
+      box.hidden = true;
+    }
+  }
+
+  function renderDreamsSheetList() {
+    const listEl = document.getElementById("dreamsListContainer");
+    const items = (state.dreams && state.dreams.items) || [];
+    if (!items.length) {
+      listEl.innerHTML = `<div class="field-hint">Пока ни одной цели — добавьте первую ниже.</div>`;
+      return;
+    }
+    listEl.innerHTML = items.map((d) => {
+      const pct = Math.min(100, Math.round(d.progress_pct || 0));
+      return `
+        <div class="dream-mini-card">
+          <div class="dream-mini-top">
+            <strong>${esc(d.title)}</strong>
+            <div class="dream-mini-actions">
+              <button type="button" class="mini-icon-btn" data-edit-dream="${d.id}" title="Редактировать" aria-label="Редактировать">${svgIcon("pencil")}</button>
+              <button type="button" class="mini-icon-btn danger" data-del-dream="${d.id}" title="Удалить" aria-label="Удалить">${svgIcon("trash-2")}</button>
+            </div>
+          </div>
+          <div class="progress-track" style="height:6px;margin-bottom:0">
+            <div class="progress-fill" style="width:${pct}%"></div>
+          </div>
+          <div class="dream-mini-meta">
+            <span>${fmtRound(d.saved_amount)} / ${fmtRound(d.target_amount)} (${pct}%)</span>
+            <span>${d.status === "completed" ? "Выполнена" : `${fmtRound(d.monthly_needed)}/мес · до ${formatDeadlineLabel(d.deadline)}`}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    listEl.querySelectorAll("[data-edit-dream]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const d = items.find((x) => x.id === Number(btn.getAttribute("data-edit-dream")));
+        if (!d) return;
+        document.getElementById("dreamEditId").value = d.id;
+        document.getElementById("dreamFormHeading").textContent = `Редактирование: ${d.title}`;
+        document.getElementById("dreamFormCancelEdit").hidden = false;
+        document.getElementById("dreamTitleInput").value = d.title;
+        document.getElementById("dreamTargetInput").value = String(Math.round(d.target_amount));
+        document.getElementById("dreamSavedInput").value = String(Math.round(d.saved_amount));
+        document.getElementById("dreamDeadlineInput").value = d.deadline;
+        updateDreamCalcPreview();
+      });
+    });
+
+    listEl.querySelectorAll("[data-del-dream]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = Number(btn.getAttribute("data-del-dream"));
+        try {
+          const res = await api(`/api/dreams/${id}?month=${encodeURIComponent(state.month)}`, { method: "DELETE" });
+          applyStatePayload(res);
+          renderDreamsSheetList();
+          showToast("Мечта удалена", "info");
+        } catch (e) {
+          showToast(e.message, "error");
+        }
+      });
+    });
+  }
+
+  function openDreamsSheet() {
+    renderDreamsSheetList();
+    resetDreamForm();
+    document.getElementById("dreamSheetBackdrop").hidden = false;
+  }
+
+  function closeDreamsSheet() {
+    document.getElementById("dreamSheetBackdrop").hidden = true;
+  }
+
+  // --- Add & Edit Transaction Sheets ---
   function renderCategoryPicker(containerId, txType, activeSlug, onPick) {
     const grid = document.getElementById(containerId);
     const cats = state.categories.filter((c) => c.type === txType);
@@ -1111,15 +1572,112 @@
     document.getElementById("sidebarAddBtn").addEventListener("click", () => openAddSheet("quick"));
     document.getElementById("addSheetClose").addEventListener("click", closeAddSheet);
     document.getElementById("editSheetClose").addEventListener("click", closeEditSheet);
+    document.getElementById("dcClose").addEventListener("click", closeContributeSheet);
+    document.getElementById("dreamSheetClose").addEventListener("click", closeDreamsSheet);
 
-    document.getElementById("addSheetBackdrop").addEventListener("click", (e) => {
-      if (e.target.id === "addSheetBackdrop") closeAddSheet();
-    });
-    document.getElementById("editSheetBackdrop").addEventListener("click", (e) => {
-      if (e.target.id === "editSheetBackdrop") closeEditSheet();
+    ["addSheetBackdrop", "editSheetBackdrop", "dreamContributeBackdrop", "dreamSheetBackdrop"].forEach((id) => {
+      document.getElementById(id).addEventListener("click", (e) => {
+        if (e.target.id === id) e.target.hidden = true;
+      });
     });
 
     document.getElementById("demoBannerResetBtn").addEventListener("click", resetDemo);
+    document.getElementById("demoSurveyBtn").addEventListener("click", () => openOnboarding(1));
+
+    // Onboarding events
+    document.getElementById("obSkipBtn").addEventListener("click", () => submitOnboarding(true));
+    document.getElementById("obBackBtn").addEventListener("click", () => setObStep(state.obStep - 1));
+    document.getElementById("obNextBtn").addEventListener("click", () => {
+      if (state.obStep < 4) setObStep(state.obStep + 1);
+      else submitOnboarding(false);
+    });
+    document.querySelectorAll("[data-ob-income]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("obIncome").value = btn.getAttribute("data-ob-income");
+        updateObLiveCalcs();
+      });
+    });
+    document.querySelectorAll("#obCurrencySeg .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.obCurrency = btn.getAttribute("data-ob-cur");
+        updateObCurrencyUI();
+        updateObLiveCalcs();
+      });
+    });
+    document.querySelectorAll("[data-ob-months]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("obDreamDeadline").value = addMonthsIso(btn.getAttribute("data-ob-months"));
+        updateObLiveCalcs();
+      });
+    });
+    ["obIncome", "obHousing", "obCredits", "obOtherFixed", "obDreamTitle", "obDreamTarget", "obDreamSaved", "obDreamDeadline"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", updateObLiveCalcs);
+    });
+    document.getElementById("obBudgetOverride").addEventListener("input", () => {
+      const inp = document.getElementById("obBudgetOverride");
+      inp.dataset.touched = "1";
+      const val = parseNumInput(inp.value);
+      document.getElementById("obDailyHint").textContent = `Ориентир на каждый день: ~${fmtRound(val / 30, state.obCurrency)}/день`;
+    });
+
+    // Dream Contribute Form
+    document.getElementById("dcForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const dreamId = document.getElementById("dcDreamId").value;
+      const amount = parseNumInput(document.getElementById("dcAmount").value);
+      if (amount <= 0) {
+        showToast("Введите сумму больше нуля", "error");
+        return;
+      }
+      try {
+        const res = await api(`/api/dreams/${dreamId}/contribute`, {
+          method: "POST",
+          body: { amount, note: document.getElementById("dcNote").value.trim(), month: state.month },
+        });
+        applyStatePayload(res);
+        closeContributeSheet();
+        haptic("success");
+        const completed = res.dream && res.dream.status === "completed";
+        showToast(completed ? "Поздравляем! Мечта достигнута!" : `Отложено +${fmtRound(amount)} на мечту`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    // Dream Manage Form
+    document.getElementById("dreamFormCancelEdit").addEventListener("click", resetDreamForm);
+    ["dreamTargetInput", "dreamSavedInput", "dreamDeadlineInput"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", updateDreamCalcPreview);
+    });
+    document.querySelectorAll("[data-dream-months]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("dreamDeadlineInput").value = addMonthsIso(btn.getAttribute("data-dream-months"));
+        updateDreamCalcPreview();
+      });
+    });
+    document.getElementById("dreamForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const editId = document.getElementById("dreamEditId").value;
+      const payload = {
+        title: document.getElementById("dreamTitleInput").value.trim(),
+        target_amount: parseNumInput(document.getElementById("dreamTargetInput").value),
+        saved_amount: parseNumInput(document.getElementById("dreamSavedInput").value),
+        deadline: document.getElementById("dreamDeadlineInput").value || addMonthsIso(6),
+        month: state.month,
+      };
+      try {
+        const res = editId
+          ? await api(`/api/dreams/${editId}`, { method: "PATCH", body: payload })
+          : await api("/api/dreams", { method: "POST", body: payload });
+        applyStatePayload(res);
+        renderDreamsSheetList();
+        resetDreamForm();
+        haptic("success");
+        showToast(editId ? "Мечта обновлена" : "Мечта добавлена", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
 
     ["privacyBtn", "sidebarPrivacyBtn"].forEach((id) => {
       document.getElementById(id).addEventListener("click", () => {
@@ -1161,7 +1719,7 @@
       b.addEventListener("click", () => setAddMode(b.getAttribute("data-add-mode")));
     });
 
-    document.querySelectorAll(".example-chip").forEach((chip) => {
+    document.querySelectorAll(".example-chip[data-example]").forEach((chip) => {
       chip.addEventListener("click", () => {
         document.getElementById("addQuickInput").value = chip.getAttribute("data-example");
         document.getElementById("addQuickInput").focus();
@@ -1186,8 +1744,7 @@
 
     document.getElementById("addManualForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const rawAmt = document.getElementById("manualAmount").value.replace(/\s+/g, "").replace(",", ".");
-      const amount = Number(rawAmt);
+      const amount = parseNumInput(document.getElementById("manualAmount").value);
       if (!amount || amount <= 0) {
         showToast("Введите сумму больше нуля", "error");
         return;
@@ -1230,8 +1787,7 @@
     document.getElementById("editTxForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const txId = document.getElementById("editTxId").value;
-      const rawAmt = document.getElementById("editAmount").value.replace(/\s+/g, "").replace(",", ".");
-      const amount = Number(rawAmt);
+      const amount = parseNumInput(document.getElementById("editAmount").value);
       if (!amount || amount <= 0) {
         showToast("Сумма должна быть больше нуля", "error");
         return;
@@ -1283,6 +1839,8 @@
       if (e.key === "Escape") {
         closeAddSheet();
         closeEditSheet();
+        closeContributeSheet();
+        closeDreamsSheet();
       }
     });
   }
